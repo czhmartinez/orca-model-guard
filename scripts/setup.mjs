@@ -1,0 +1,11 @@
+import {mkdir,copyFile} from 'node:fs/promises';
+import {homedir} from 'node:os';
+import {join} from 'node:path';
+import {spawnSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
+const dir=join(homedir(),'.local','share','orca-model-guard');
+await mkdir(dir,{recursive:true,mode:0o700});
+for(const file of ['package.json','package-lock.json']) await copyFile(fileURLToPath(new URL('../runtime/'+file,import.meta.url)),join(dir,file));
+const p=spawnSync(process.platform==='win32'?'npm.cmd':'npm',['ci','--ignore-scripts','--no-audit','--no-fund'],{cwd:dir,stdio:'inherit',shell:process.platform==='win32'});
+if(p.status!==0) process.exit(p.status??1);
+console.log('Pinned local scoring runtime installed. No model requests were made.');

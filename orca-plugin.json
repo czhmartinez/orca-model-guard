@@ -1,0 +1,151 @@
+{
+  "manifestVersion": 2,
+  "id": "model-guard",
+  "name": "Model Guard",
+  "version": "0.1.0",
+  "description": "Optional, local, reference-only LLM fingerprint checks in Orca.",
+  "author": {
+    "name": "czhmartinez"
+  },
+  "repository": "https://github.com/czhmartinez/orca-model-guard",
+  "license": "MIT",
+  "engines": {
+    "orca": ">=1.4.320"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.mjs",
+  "capabilities": [
+    {
+      "kind": "storage:own"
+    },
+    {
+      "kind": "settings:own"
+    },
+    {
+      "kind": "workspace:read"
+    }
+  ],
+  "contributes": {
+    "hooks": [
+      {
+        "event": "agent.launch.before",
+        "onError": "pass"
+      }
+    ],
+    "events": [
+      {
+        "on": "workspace.changed"
+      }
+    ],
+    "panels": [
+      {
+        "id": "model-guard",
+        "title": "Model Guard / 模型指纹",
+        "icon": "activity",
+        "entry": "src/panel.tsx",
+        "ui": "components"
+      }
+    ],
+    "commands": [
+      {
+        "id": "guard.run",
+        "title": "Model Guard: Run pending check / 检测"
+      },
+      {
+        "id": "guard.skip",
+        "title": "Model Guard: Skip pending check / 跳过"
+      },
+      {
+        "id": "guard.show",
+        "title": "Model Guard: Latest reference result / 查看结果"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "health",
+        "text": "Model Guard · 未检测",
+        "tone": "neutral",
+        "icon": "activity",
+        "command": "guard.show"
+      },
+      {
+        "id": "run",
+        "text": "检测",
+        "icon": "play",
+        "tone": "accent",
+        "command": "guard.run"
+      },
+      {
+        "id": "skip",
+        "text": "跳过",
+        "icon": "close",
+        "command": "guard.skip"
+      }
+    ],
+    "settings": [
+      {
+        "key": "promptOnLaunch",
+        "title": "Prompt on new local agent launch / 新会话提示",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "codexPath",
+        "title": "Codex executable (optional) / 可执行文件路径",
+        "type": "string",
+        "default": ""
+      },
+      {
+        "key": "claudePath",
+        "title": "Claude Code executable (optional) / 可执行文件路径",
+        "type": "string",
+        "default": ""
+      },
+      {
+        "key": "codexModel",
+        "title": "Codex model when launch has no explicit model / 预期模型",
+        "type": "string",
+        "default": ""
+      },
+      {
+        "key": "claudeModel",
+        "title": "Claude model when launch has no explicit model / 预期模型",
+        "type": "string",
+        "default": ""
+      },
+      {
+        "key": "codexReference",
+        "title": "Codex Dubias reference ID override / 指纹库模型 ID",
+        "type": "string",
+        "default": ""
+      },
+      {
+        "key": "claudeReference",
+        "title": "Claude Dubias reference ID override / 指纹库模型 ID",
+        "type": "string",
+        "default": ""
+      },
+      {
+        "key": "codexEffort",
+        "title": "Codex effort if unspecified / 推理档",
+        "type": "string",
+        "default": ""
+      },
+      {
+        "key": "claudeEffort",
+        "title": "Claude effort if unspecified / 推理档",
+        "type": "string",
+        "default": ""
+      },
+      {
+        "key": "timeoutSeconds",
+        "title": "Timeout per round / 每轮超时秒数",
+        "type": "integer",
+        "default": 100,
+        "minimum": 30,
+        "maximum": 300
+      }
+    ]
+  }
+}
