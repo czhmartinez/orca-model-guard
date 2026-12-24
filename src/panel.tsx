@@ -1,37 +1,85 @@
-import {atom,Badge,Button,Heading,Input,plugin,read,Row,Select,set,Stack,Text,type PanelContext} from 'orca';
+import {atom,Badge,Button,Card,Checkbox,Heading,Input,plugin,Progress,read,Row,Select,Separator,set,Stack,Text,Textarea,type PanelContext} from 'orca';
 const state=atom<any>({current:null,pending:[],running:null,history:[]});
+const language=atom('zh');const mode=atom('session');const advanced=atom(false);const details=atom(false);const showHistory=atom(false);
 const message=atom('');const model=atom('');const reference=atom('');const effort=atom('');
-const agent=atom('codex');const catalog=atom<any>({rows:[],default:'',defaultSource:''});const loading=atom(false);const chosen=atom('');const source=atom('');let generation=0;
-async function loadCatalog(kind:string){const g=++generation;set(agent,kind);set(loading,true);set(catalog,{rows:[],default:'',defaultSource:''});set(chosen,'');set(model,'');set(reference,'');set(effort,'');set(source,'');try{const r:any=await plugin.request('guard.catalog',{kind});if(g!==generation)return;set(catalog,r);set(chosen,r.default||'');set(model,r.default||'');set(source,r.defaultSource||'');set(effort,r.effort||r.rows?.find((x:any)=>x.id===r.default)?.effort||'');}catch{if(g===generation)set(message,'无法读取模型列表，请手动填写 / Enter model manually.');}finally{if(g===generation)set(loading,false);}}
-const labels:Record<string,string>={pending:'待检测 / Awaiting choice',running:'检测中 / Checking',match:'参考匹配 / Match',different:'参考不符 / Difference',uncertain:'不确定 / Inconclusive',skipped:'已跳过 / Skipped',error:'未完成 / Incomplete'};
-const reasons:Record<string,string>={model_missing:'未选模型，尚未发出检测请求 / No model selected',incomplete_samples:'有效样本不足 / Incomplete samples',expected_not_in_bank:'参考模型未收录 / Reference not in bank',insufficient_or_ambiguous:'样本证据不足或结果接近 / Ambiguous evidence',cancelled_or_timeout:'已取消或超时 / Cancelled or timed out',runtime_or_provider_unavailable:'检测运行环境或模型服务错误 / Runtime or provider unavailable'};
-const sources:Record<string,string>={launch:'启动参数 / Launch',configured:'插件设置 / Settings','catalog-default':'Orca 默认（非当前会话） / Advertised default',manual:'手动选择 / Manual'};
+const agent=atom('codex');const catalog=atom<any>({rows:[],default:'',defaultSource:''});const loading=atom(false);const chosen=atom('');const source=atom('');
+const round=atom<any>(null);const step=atom(0);const replies=atom<string[]>(['','','']);const agreed=atom(false);let generation=0;
+const tr=(zh:string,en:string)=>read(language)==='zh'?zh:en;
+const pct=(p:number)=>Number.isFinite(p)?(p*100).toFixed(1)+'%':'—';
 const tone=(s:string)=>s==='match'?'success':s==='different'?'danger':s==='running'?'accent':s==='uncertain'||s==='pending'||s==='error'?'warning':'neutral';
-async function action(name:string,input:any={}){try{const r:any=await plugin.request(name,input);set(message,r?.message??'');set(state,await plugin.request('guard.get'));}catch{set(message,'操作未完成 / Action failed');}}
-export function setup(ctx:PanelContext){ctx.subscriptions.push(plugin.on('guard.changed',(v:any)=>set(state,v)));void plugin.request('guard.get').then(v=>set(state,v)).catch(()=>set(message,'Worker unavailable'));void loadCatalog('codex');}
-export default function Panel(){const v=read(state),c=v.current,m=read(message),rows=read(catalog).rows;return <Stack gap="md">
- <Heading>Model Guard</Heading><Text muted size="xs">模型指纹 · 仅供参考 / Reference only. No session is blocked or modified.</Text>
- <Stack gap="xs"><Text muted size="xs">当前工作区 / Workspace</Text><Row><Badge tone={tone(c?.status)}>{labels[c?.status]??'未检测 / Untested'}</Badge></Row></Stack>
- {c&&<Stack gap="xs"><Text>{c.kind} · {c.model||'未指定 / Model unset'}</Text><Text muted size="xs">Expected bank ID: {c.reference||'—'} · Effort: {c.effort||'unknown'} · {sources[c.source]??c.source}</Text>
- {c.prediction&&<Text>候选 / Candidate: {c.prediction}</Text>}
- {typeof c.probability==='number'&&<Text>库内校准概率 / Closed-set: {(c.probability*100).toFixed(1)}%</Text>}
- {typeof c.usedOutputs==='number'&&<Text>有效样本 / Valid samples: {c.usedOutputs}/3</Text>}
- {c.reason&&<Text muted size="xs">{reasons[c.reason]??c.reason}</Text>}
- {c.failureCounts&&Object.entries(c.failureCounts).map(([code,count])=><Text key={code} muted size="xs">{({invalid_count:'数字数量不符 / Count mismatch',provider_failed:'模型调用失败 / Provider or CLI failed',spawn_failed:'CLI 无法启动 / CLI start failed',incomplete_reply:'回复未完成 / Incomplete reply',tool_or_unknown_item:'非纯文本回复 / Unexpected tool or item',sample_error:'样本异常 / Sample error'} as Record<string,string>)[code]??code}: {String(count)}</Text>)}
- {c.results?.map((r:any)=><Stack key={r.model} gap="xs"><Text size="xs">{r.model}</Text><Text muted size="xs">{r.probability==null?'—':(r.probability*100).toFixed(1)+'%'}</Text></Stack>)}</Stack>}
- {v.running&&<Row justify="between"><Text>{v.running.kind}: {v.running.progress}/3</Text><Button variant="ghost" onPress={()=>action('guard.cancel')}>取消 / Cancel</Button></Row>}
- {v.pending.map((p:any)=><Stack key={p.id} gap="xs"><Text>{p.kind} · {p.model||'请下方选择模型 / Select a model below'}</Text><Text muted size="xs">{sources[p.source]??p.source}</Text><Row gap="xs"><Button disabled={!!v.running||!p.model} onPress={()=>action('guard.run',{id:p.id})}>检测 / Run</Button><Button variant="ghost" onPress={()=>action('guard.skip',{id:p.id})}>跳过 / Skip</Button></Row></Stack>)}
- <Heading>手动复测 / Recheck</Heading><Text muted size="xs">请选择与当前会话相同的模型。默认项来自 Orca 模型目录，不代表当前 Chat 的实际模型。 / Select the session's model; the catalog default is not the active chat model.</Text>
- <Select label="工具 / Agent" value={read(agent)} options={[{value:'codex',label:'Codex'},{value:'claude',label:'Claude Code'}]} onChange={v=>void loadCatalog(v)}/>
- {read(loading)?<Text muted size="xs">读取模型列表… / Loading models…</Text>:<Select label="可用模型 / Models" value={rows.some((r:any)=>r.id===read(chosen))?read(chosen):'__custom'} options={[...rows.map((r:any)=>({value:r.id,label:r.id+(r.isDefault?' · 默认 / Default':'')})),{value:'__custom',label:'手动输入 / Custom'}]} onChange={v=>{set(chosen,v);set(source,'manual');set(model,v==='__custom'?'':v);set(effort,rows.find((r:any)=>r.id===v)?.effort||'');}}/>}
- <Input label="模型 ID / Model ID" value={read(model)} onChange={v=>{set(model,v);set(chosen,v);set(source,'manual');}} placeholder="请选择或填写模型 / Select a model"/>
- <Input label="指纹库 ID / Reference ID" value={read(reference)} onChange={v=>set(reference,v)} placeholder="默认与模型 ID 一致 / Same as model ID"/>
- <Input label="推理档 / Effort" value={read(effort)} onChange={v=>set(effort,v)} placeholder="可选 / Optional"/>
- <Button disabled={read(loading)||!read(model).trim()||!!v.running} onPress={()=>action('guard.manual',{kind:read(agent),model:read(model),reference:read(reference),effort:read(effort),modelSource:read(source)})}>准备检测 / Prepare check</Button>
- {m&&<Text muted size="xs">{m}</Text>}
- <Stack gap="xs"><Heading>历史 / History</Heading><Row><Button variant="ghost" onPress={()=>action('guard.clear')}>清除 / Clear</Button></Row>
- {v.history.slice(0,10).map((h:any)=><Stack key={h.id} gap="xs"><Text size="xs">{h.model||h.kind}</Text><Row><Badge tone={tone(h.status)}>{labels[h.status]??h.status}</Badge></Row><Text muted size="xs">{new Date(h.finishedAt).toLocaleString()} · {h.prediction||'—'}</Text></Stack>)}
- <Text muted size="xs">三组独立样本，评分在本地完成。模型/账户/推理档及未来请求可能不同；不能证明身份或判断降智。</Text>
- </Stack>
- </Stack>
+const label=(status:string)=>({pending:tr('待检测','Ready'),running:tr('检测中','Checking'),match:tr('参考匹配','Reference match'),different:tr('参考不符','Reference differs'),uncertain:tr('仅供参考','Inconclusive'),skipped:tr('已跳过','Skipped'),error:tr('检测未完成','Incomplete')}[status]??tr('未检测','Untested'));
+const scope=(s:string)=>s==='session-manual'?tr('会话内样本 · 用户提交','In-session · user supplied'):tr('独立探针 · 新会话','Independent · fresh calls');
+const explanation=(c:any)=>{switch(c?.reason){
+ case 'session_context_uncontrolled':return tr('真实会话中的连续样本受上下文影响，参考库并未针对这种条件校准。','Replies in one context are correlated; the bank is not calibrated for this setting.');
+ case 'reference_match':return tr('与参考库候选高度相似。不能证明模型身份，也不能外推到当前工作会话。','Strong reference similarity, not proof of identity or of your working session.');
+ case 'reference_difference':return tr('最相似候选与预期不同。不能据此确定模型替换或能力下降。','The top reference differs; this does not prove substitution or quality loss.');
+ case 'insufficient_or_ambiguous':return tr('旧版判定规则留下的结果，使用新版重新检测即可区分相似度与身份不确定性。','Legacy result; recheck to separate similarity from identity uncertainty.');
+ case 'model_missing':return tr('未选择模型，未发送请求。','No model selected; no request sent.');
+ case 'expected_not_in_bank':return tr('参考库未收录这个模型。','Expected model is not in the bank.');
+ case 'rank_unavailable':return tr('上游未返回完整、已校准的排名。','No complete calibrated ranking.');
+ case 'upstream_insufficient':return tr('上游检测器证据不足。','The detector reports insufficient evidence.');
+ case 'relative_margin_low':return tr('候选相似度或领先幅度不足。','Similarity or lead margin is too low.');
+ case 'incomplete_samples':return tr('有效样本不足。','Incomplete samples.');
+ case 'cancelled_or_timeout':return tr('检测已取消或超时。','Cancelled or timed out.');
+ default:return c?.reason?tr('检测未完成，请复测。','Check incomplete; try again.'):'';
+}};
+async function loadCatalog(kind:string){const g=++generation;set(agent,kind);set(loading,true);set(catalog,{rows:[],default:'',defaultSource:''});set(chosen,'');set(model,'');set(reference,'');set(effort,'');set(source,'');try{const r:any=await plugin.request('guard.catalog',{kind});if(g!==generation)return;set(catalog,r);set(chosen,r.default||'');set(model,r.default||'');set(source,r.defaultSource||'');set(effort,r.effort||r.rows?.find((x:any)=>x.id===r.default)?.effort||'');}catch{if(g===generation)set(message,tr('无法读取模型列表，请手动填写。','Enter the model manually.'));}finally{if(g===generation)set(loading,false);}}
+const target=()=>({kind:read(agent),model:read(model),reference:read(reference),effort:read(effort),modelSource:read(source)});
+async function action(name:string,input:any={}){try{const r:any=await plugin.request(name,input);set(message,r?.ok===false?r.message??tr('操作未完成','Action failed'):'');set(state,await plugin.request('guard.get'));return r;}catch{set(message,tr('操作未完成','Action failed'));return null;}}
+async function prepare(){const r=await action('guard.manual',target());if(r?.ok)set(mode,'independent');}
+async function startSession(){const r=await action('guard.session.start',target());if(r?.ok){set(round,r);set(step,0);set(replies,['','','']);set(agreed,false);}}
+async function copyPrompt(){const r=read(round),i=read(step);if(!r)return;const result=await action('guard.session.copy',{id:r.id,index:i});if(result?.ok)set(message,tr('题目已复制，请粘贴到同一个工作会话。','Prompt copied. Paste into the same working session.'));}
+async function cancelSession(){await action('guard.session.cancel');set(round,null);set(replies,['','','']);set(step,0);set(agreed,false);}
+async function finishSession(){const r=read(round);if(!r)return;const result=await action('guard.session.finish',{id:r.id,replies:read(replies)});if(result?.ok){set(round,null);set(replies,['','','']);set(step,0);set(agreed,false);set(message,tr('已在本机完成会话样本评分。','In-session samples scored locally.'));}else if(/^invalid_sample_[123]$/.test(result?.message??'')){const i=Number(result.message.slice(-1))-1;set(step,i);set(message,tr('第 '+(i+1)+' 组不是完整纯数字回复，请重新复制。','Sample '+(i+1)+' must be a complete numeric reply.'));}}
+export function setup(ctx:PanelContext){ctx.subscriptions.push(plugin.on('guard.changed',(v:any)=>set(state,v)));void plugin.request('guard.get').then(v=>set(state,v)).catch(()=>set(message,tr('检测服务不可用','Worker unavailable')));void loadCatalog('codex');}
+export default function Panel(){const v=read(state),c=v.current,m=read(message),rows=read(catalog).rows,r=read(round),i=read(step),samples=read(replies);const primary=read(mode)==='session';
+ return <Stack gap="md">
+  <Row justify="between" align="center"><Heading>Model Guard</Heading><Button size="sm" variant="ghost" onPress={()=>set(language,read(language)==='zh'?'en':'zh')}>{tr('EN','中文')}</Button></Row>
+  <Card>
+   <Stack gap="sm">
+    <Row justify="between" align="center"><Text muted size="xs">{tr('最近一次检测','LAST CHECK')}</Text><Badge tone={tone(c?.status)}>{label(c?.status)}</Badge></Row>
+    {c?<Stack gap="xs">
+     <Text weight="medium" size="xs" muted>{scope(c.scope)}</Text>
+     <Text weight="semibold">{c.prediction||c.model||tr('未指定','Model unset')}</Text>
+     {typeof c.probability==='number'&&<><Heading level={2}>{pct(c.probability)}</Heading><Progress label={tr('参考库闭集相对概率','Closed-set reference probability')} value={Math.round(c.probability*100)}/></>}
+     <Text muted size="xs">{tr('预期','Expected')} {c.model||'—'} {c.effort?'· '+c.effort:''}{typeof c.usedOutputs==='number'?' · '+c.usedOutputs+'/3':''}</Text>
+     <Text muted size="xs">{explanation(c)}</Text>
+     {c.results?.length>0&&<Button size="sm" variant="ghost" onPress={()=>set(details,!read(details))}>{read(details)?tr('收起排名','Hide ranking'):tr('查看完整排名','View ranking')}</Button>}
+     {read(details)&&c.results?.map((a:any)=><Stack key={a.model} gap="xs"><Row justify="between"><Text size="xs">{a.model}</Text><Text size="xs" weight="medium">{a.probability===null?'—':pct(a.probability)}</Text></Row>{a.probability!==null&&<Progress label={a.model} labelHidden value={Math.round(a.probability*100)}/>}</Stack>)}
+     {c.failureCounts&&Object.entries(c.failureCounts).map(([code,count])=><Text key={code} muted size="xs">{({invalid_count:tr('数字数量不符','Count mismatch'),provider_failed:tr('模型调用失败','Provider failed'),spawn_failed:tr('CLI 启动失败','CLI start failed'),incomplete_reply:tr('回复未完成','Incomplete reply')} as Record<string,string>)[code]??code}: {String(count)}</Text>)}
+    </Stack>:<Text muted size="sm">{tr('尚未检测。选择下方方式开始。','No check yet. Choose a method below.')}</Text>}
+   </Stack>
+  </Card>
+  {v.running&&<Card><Stack gap="xs"><Text weight="medium">{tr('独立探针运行中','Independent check running')} · {v.running.progress}/3</Text><Progress label={tr('进度','Progress')} labelHidden value={v.running.progress*100/3}/><Button variant="ghost" size="sm" onPress={()=>action('guard.cancel')}>{tr('取消','Cancel')}</Button></Stack></Card>}
+  {v.pending.map((p:any)=><Card key={p.id} title={tr('已准备检测','Check ready')} description={tr('独立探针','Independent')+' · '+(p.model||tr('请选择模型','Select model'))}><Row gap="sm" wrap><Button disabled={!!v.running||!p.model} onPress={()=>action('guard.run',{id:p.id})}>{tr('检测','Run')}</Button><Button variant="ghost" onPress={()=>action('guard.skip',{id:p.id})}>{tr('跳过','Skip')}</Button></Row></Card>)}
+  <Stack gap="xs"><Row gap="sm" wrap><Button variant={primary?'solid':'ghost'} onPress={()=>set(mode,'session')}>{tr('会话采样','Session sample')}</Button><Button variant={!primary?'solid':'ghost'} onPress={()=>set(mode,'independent')}>{tr('独立检测','Independent')}</Button></Row>
+   <Text muted size="xs">{primary?tr('从正在使用的会话取样，更直接；会增加 3 条检测消息，结果仍只供参考。','Sample your working chat directly. Adds three probe messages; advisory only.'):tr('并行开启三个独立请求，验证该 CLI 路由的行为，不验证工作会话。','Three independent calls check the CLI route, not your working chat.')}</Text></Stack>
+  {r&&primary?<Card title={tr('会话内采样','In-session sampling')} description={r.model}>
+   <Stack gap="sm">
+    <Row justify="between" align="center"><Badge tone="accent">{tr('样本','Sample')} {i+1}/3</Badge><Button size="sm" variant="ghost" onPress={cancelSession}>{tr('取消','Cancel')}</Button></Row>
+    <Progress label={tr('采样进度','Sample progress')} labelHidden value={samples.filter(Boolean).length*100/3}/>
+    <Text size="xs" muted>{tr('复制题目，发到你要验证的同一会话。只将该次原始数字回复粘贴回来。','Copy the prompt into the exact chat; paste only its raw numeric reply back.')}</Text>
+    <Button onPress={copyPrompt}>{tr('复制第 '+(i+1)+' 题','Copy prompt '+(i+1))}</Button>
+    <Textarea label={tr('题目（也可手动复制）','Prompt (manual copy)')} rows={2} value={r.challenges[i].prompt}/>
+    <Textarea label={tr('数字回复 · 预期 '+r.challenges[i].expected_count+' 个','Numeric reply · '+r.challenges[i].expected_count+' expected')} rows={4} maxLength={20000} value={samples[i]} onChange={v=>{const a=[...read(replies)];a[i]=v;set(replies,a);}}/>
+    <Row gap="sm" wrap><Button size="sm" variant="ghost" disabled={i===0} onPress={()=>set(step,i-1)}>{tr('上一组','Previous')}</Button>{i<2&&<Button size="sm" disabled={!samples[i].trim()} onPress={()=>set(step,i+1)}>{tr('下一组','Next')}</Button>}</Row>
+    {i===2&&<Stack gap="xs"><Checkbox label={tr('三组回复均来自同一目标会话','All three replies are from the same target chat')} checked={read(agreed)} onChange={v=>set(agreed,v)}/><Button disabled={!samples.every(x=>x.trim())||!read(agreed)} onPress={finishSession}>{tr('本地评分','Score locally')}</Button></Stack>}
+   </Stack>
+  </Card>:<Card title={tr('检测对象','Target')}>
+   <Stack gap="sm">
+    <Select label={tr('工具','Agent')} value={read(agent)} options={[{value:'codex',label:'Codex'},{value:'claude',label:'Claude Code'}]} onChange={v=>void loadCatalog(v)}/>
+    {read(loading)?<Text muted size="xs">{tr('读取模型列表…','Loading models…')}</Text>:<Select label={tr('预期模型','Expected model')} value={rows.some((r:any)=>r.id===read(chosen))?read(chosen):'__custom'} options={[...rows.map((r:any)=>({value:r.id,label:r.id+(r.isDefault?tr(' · 默认',' · Default'):'')})),{value:'__custom',label:tr('手动输入','Custom')}]} onChange={v=>{set(chosen,v);set(source,'manual');set(model,v==='__custom'?'':v);set(effort,rows.find((r:any)=>r.id===v)?.effort||'');}}/>}
+    {(!rows.some((r:any)=>r.id===read(chosen))||read(advanced))&&<Input label={tr('模型 ID','Model ID')} value={read(model)} onChange={v=>{set(model,v);set(chosen,v);set(source,'manual');}}/>}
+    <Text muted size="xs">{read(source)==='catalog-default'?tr('已预填 Orca 默认值，请核对当前会话。','Catalog default; verify your actual chat.'):tr('请选择与目标会话一致的模型。','Choose the model used in the target chat.')}</Text>
+    <Button variant="ghost" size="sm" onPress={()=>set(advanced,!read(advanced))}>{read(advanced)?tr('收起高级设置','Hide advanced'):tr('高级设置','Advanced')}</Button>
+    {read(advanced)&&<Stack gap="xs"><Input label={tr('参考库 ID（可选）','Reference ID (optional)')} value={read(reference)} onChange={v=>set(reference,v)}/><Input label={tr('推理档','Effort')} value={read(effort)} onChange={v=>set(effort,v)}/></Stack>}
+    <Button disabled={read(loading)||!read(model).trim()||!!v.running||!!r} onPress={primary?startSession:prepare}>{primary?tr('生成会话采样题','Generate session probes'):tr('准备独立检测','Prepare independent check')}</Button>
+   </Stack>
+  </Card>}
+  {m&&<Text muted size="xs">{m}</Text>}
+  <Separator/>
+  <Row justify="between" align="center"><Button size="sm" variant="ghost" onPress={()=>set(showHistory,!read(showHistory))}>{tr('检测历史','History')} · {v.history.length}</Button><Text muted size="xs">{tr('本地保存','Local storage')}</Text></Row>
+  {read(showHistory)&&<Stack gap="xs">{v.history.slice(0,10).map((h:any)=><Card key={h.id}><Stack gap="xs"><Row justify="between"><Text weight="medium" size="xs">{h.model||h.kind}</Text><Badge tone={tone(h.status)}>{label(h.status)}</Badge></Row><Text muted size="xs">{scope(h.scope)} · {new Date(h.finishedAt).toLocaleString()}</Text>{h.prediction&&<Text size="xs">{h.prediction} · {pct(h.probability)}</Text>}</Stack></Card>)}<Button variant="ghost" size="sm" onPress={()=>action('guard.clear')}>{tr('清空历史','Clear history')}</Button></Stack>}
+  <Text muted size="xs">{tr('行为指纹 ≠ 模型身份证明。评分在本机完成，原始数字不保存。','Behavioral fingerprints are not identity proof. Local scoring; raw digits are not saved.')}</Text>
+ </Stack>;
 }

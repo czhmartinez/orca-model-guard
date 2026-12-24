@@ -1,21 +1,22 @@
-import {manualTarget,parseLaunch,localWorkspaceId,probeEnv,runFingerprint,modelCatalog,fillDefault,catalogDefault,safeId} from './core.mjs';
+import {manualTarget,parseLaunch,localWorkspaceId,probeEnv,runFingerprint,modelCatalog,fillDefault,catalogDefault,safeId,safeEffort,loadRuntime,scoreSessionSamples,executablePath,runChild} from './core.mjs';
 let shutdown=()=>{};
 const LABELS={pending:'待检测',running:'检测中',match:'参考匹配',different:'参考不符',uncertain:'不确定',skipped:'已跳过',error:'检测未完成',untested:'未检测'};
 const TONES={pending:'warning',running:'accent',match:'success',different:'danger',uncertain:'warning',skipped:'neutral',error:'warning',untested:'neutral'};
 export default function activate(orca){
- const pending=new Map(), latest=new Map();let history=[],workspace=null,running=null,last=null,chain=Promise.resolve(),stopped=false,starting=false;
+ const pending=new Map(), latest=new Map();let history=[],workspace=null,running=null,last=null,chain=Promise.resolve(),stopped=false,starting=false,sessionRound=null;
  const catalogs=new Map();
  async function getCatalog(kind){const c=catalogs.get(kind);if(c&&Date.now()-c.at<120000)return c.rows;const rows=await modelCatalog(kind);catalogs.set(kind,{at:Date.now(),rows});return rows;}
- const publicTarget=t=>({id:t.id,kind:t.kind,model:t.model,effort:t.effort,reference:t.reference,source:t.source,createdAt:t.createdAt,workspaceId:t.workspaceId,terminalId:t.terminalId});
+ const publicTarget=t=>({id:t.id,kind:t.kind,model:t.model,effort:t.effort,reference:t.reference,source:t.source,createdAt:t.createdAt,workspaceId:t.workspaceId,terminalId:t.terminalId,scope:t.scope||'independent'});
  const focused=()=>[...pending.values()].reverse().find(x=>x.target.workspaceId===workspace)??[...pending.values()].reverse().find(x=>x.target.workspaceId===null);
  const focusResult=()=>running&&running.target.workspaceId===workspace?{...publicTarget(running.target),status:'running',progress:running.progress}:focused()?{...publicTarget(focused().target),status:'pending'}:latest.get(workspace)??(workspace===null?last:null);
  const view=()=>({current:focusResult(),pending:[...pending.values()].map(x=>publicTarget(x.target)),running:running?{...publicTarget(running.target),progress:running.progress}:null,history:history.slice(0,30)});
  async function refresh(){
   if(stopped)return;
   const cur=focusResult();const status=cur?.status??'untested', pendingHere=!!focused(); const model=cur?.model||cur?.kind||'';
-  const text=('Model Guard · '+LABELS[status]+(status==='running'?' '+cur.progress+'/3':'')+(model?' · '+model:'')).slice(0,64);
+  const scope=cur?.scope==='session-manual'?'会话采样':'独立探针';
+  const text=('Model Guard · '+(cur?scope+' · ':'')+LABELS[status]+(status==='running'?' '+cur.progress+'/3':'')+(model?' · '+model:'')).slice(0,64);
   await Promise.allSettled([
-   orca.host.call('statusBar.update',{id:'health',text,tone:TONES[status],tooltip:'Reference only / 仅供参考。 '+(cur?.reason??'')}),
+   orca.host.call('statusBar.update',{id:'health',text,tone:TONES[status],tooltip:'Reference only / 仅供参考。非当前会话身份证明。 '+(cur?.reason??'')}),
    orca.host.call('statusBar.update',{id:'run',visible:pendingHere&&!!focused()?.target.model&&!running}),
    orca.host.call('statusBar.update',{id:'skip',visible:pendingHere})
   ]);
@@ -56,8 +57,33 @@ export default function activate(orca){
  orca.panels.handle('guard.run',x=>run(typeof x?.id==='string'?x.id:undefined));
  orca.panels.handle('guard.skip',x=>skip(typeof x?.id==='string'?x.id:undefined));
  orca.panels.handle('guard.manual',async x=>{const s=await orca.settings.get();const kind=x?.kind;const overrides={...s};if(['codex','claude'].includes(kind)){if(typeof x?.model==='string'&&x.model.trim()){if(!safeId(x.model.trim()))return {ok:false,message:'Invalid model ID.'};if(safeId(s[kind+'Model'])!==x.model.trim())overrides[kind+'Reference']='';overrides[kind+'Model']=x.model.trim();}if(typeof x?.reference==='string'&&x.reference.trim())overrides[kind+'Reference']=x.reference.trim();if(typeof x?.effort==='string'&&x.effort.trim())overrides[kind+'Effort']=x.effort.trim();}let t=manualTarget(kind,overrides);if(!t)return {ok:false};if(!t.model)t=fillDefault(t,await getCatalog(kind),'catalog-default');if(!t.model)return {ok:false,message:'请选择或填写模型 ID / Select or enter a model ID.'};if(x?.modelSource==='catalog-default'&&!safeId(s[kind+'Model']))t.source='catalog-default';t.workspaceId=workspace;enqueue(t,{});return {ok:true,message:'已准备，请点击检测 / Ready; click Run.'};});
+ // Session sampling never reads session transcripts or sends messages. The user
+ // controls the exact destination and copies only synthetic samples back.
+ orca.panels.handle('guard.session.start',async x=>{
+  if(stopped||running||starting)return {ok:false,message:'Another check is running.'};
+  const kind=x?.kind,model=safeId(x?.model),reference=safeId(x?.reference)||model;
+  if(!['codex','claude'].includes(kind)||!model)return {ok:false,message:'Select a model first.'};
+  try{const runtime=await loadRuntime();if(!runtime.known.has(reference))return {ok:false,message:'Reference ID is not in the installed bank.'};
+   const target=manualTarget(kind,{[kind+'Model']:model,[kind+'Reference']:reference,[kind+'Effort']:safeEffort(x?.effort)});
+   target.workspaceId=workspace;target.scope='session-manual';target.source='user-pasted';
+   const challenges=runtime.sdk.generateChallenges(3);sessionRound={target,challenges,runtime,expires:Date.now()+30*60*1000};
+   return {ok:true,id:target.id,challenges:challenges.map(c=>({prompt:c.prompt,expected_count:c.expected_count})),model};
+  }catch{return {ok:false,message:'Fingerprint bank unavailable.'};}
+ });
+ orca.panels.handle('guard.session.copy',async x=>{
+  const r=sessionRound;if(!r||r.target.id!==x?.id||Date.now()>r.expires||!Number.isInteger(x.index)||!r.challenges[x.index])return {ok:false,message:'Round expired.'};
+  try{await runChild(await executablePath('orca'),['clipboard','write','--text',r.challenges[x.index].prompt,'--environment','local','--json'],'',process.env.HOME||'/',probeEnv(process.env),AbortSignal.timeout(6000));return {ok:true};}catch{return {ok:false,message:'Copy manually from the displayed prompt.'};}
+ });
+ orca.panels.handle('guard.session.finish',async x=>{
+  const r=sessionRound;if(!r||r.target.id!==x?.id||Date.now()>r.expires)return {ok:false,message:'Round expired. Start a new round.'};
+  if(r.target.workspaceId!==workspace)return {ok:false,message:'Return to the original workspace before scoring.'};
+  try{const result=scoreSessionSamples(r.runtime,r.target,r.challenges,x.replies);sessionRound=null;
+   persist({...publicTarget(r.target),...result,finishedAt:new Date().toISOString()});await refresh();return {ok:true};
+  }catch(e){return {ok:false,message:/^invalid_sample_[123]$/.test(e?.message)?e.message:'Unable to score samples.'};}
+ });
+ orca.panels.handle('guard.session.cancel',()=>{sessionRound=null;return {ok:true};});
  orca.panels.handle('guard.cancel',()=>{running?.controller.abort();return {ok:true};});
  orca.panels.handle('guard.clear',async()=>{history=[];last=null;latest.clear();await chain;await orca.storage.delete('history');await refresh();return {ok:true};});
- shutdown=()=>{stopped=true;running?.controller.abort();pending.clear();};
+ shutdown=()=>{stopped=true;running?.controller.abort();pending.clear();sessionRound=null;};
 }
 export function deactivate(){shutdown();}

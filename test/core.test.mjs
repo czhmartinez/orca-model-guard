@@ -38,3 +38,18 @@ test('catalog default is unique, clearly labeled, and explicit selection wins',a
  assert.equal(catalogDefault([...rows,{id:'other',isDefault:true}]),null);assert.deepEqual(cleanCatalog(raw,'claude'),[]);
  const r=await modelCatalog('codex',{runner:async(exe,args,prompt)=>{assert.deepEqual(args,['agent','models','--agent','codex','--environment','local','--json']);assert.equal(prompt,'');return JSON.stringify(raw);}});assert.deepEqual(r,rows);
 });
+
+test('real SDK closed-set disclaimer does not prevent an advisory relative badge',()=>{
+ const a={...analysis(),probability_scope:'reference-closed-set',evidence:{insufficient:true,method:'reference-calibrated-ranking'}};
+ assert.equal(scoreRound(a,'gpt-a',known).status,'match');
+ assert.equal(scoreRound(a,'gpt-a',known).absoluteEvidence,false);
+ assert.equal(scoreRound({...a,evidence:{insufficient:true,method:'unknown'}},'gpt-a',known).status,'uncertain');
+ assert.equal(scoreRound({...a,probability_scope:null},'gpt-a',known).status,'uncertain');
+});
+test('session pasted replies scored locally but correlated context stays advisory',async()=>{
+ const {scoreSessionSamples}=await import('../src/core.mjs');
+ const fake={sdk:{parseNumbers:s=>s.match(/\d+/g)||[]},detector:{analyze:()=>analysis()},known,bankHash:'x',builtAt:'now'};
+ const c=[1,2,3].map(()=>({expected_count:3}));const t={reference:'gpt-a'};
+ const r=scoreSessionSamples(fake,t,c,['1,2,3','3 2 1','5, 2, 7']);assert.equal(r.prediction,'gpt-a');assert.equal(r.status,'uncertain');assert.equal(r.scope,'session-manual');
+ assert.throws(()=>scoreSessionSamples(fake,t,c,['1,2,3','only 3 2 1','5,2,7']),/invalid_sample_2/);
+});

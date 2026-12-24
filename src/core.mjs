@@ -88,11 +88,25 @@ export function isLocalWorkspace(rows,id){return localWorkspaceId(rows,id)!==nul
 export function scoreRound(a,expected,known) {
  const results=Array.isArray(a?.results)?a.results.slice(0,5).filter(x=>safeId(x.model)).map(x=>({model:x.model,score:Number.isFinite(x.score)?x.score:null,probability:Number.isFinite(x.probability)&&x.probability>=0&&x.probability<=1?x.probability:null})): [];
  const top=results[0], second=results[1], probability=Number.isFinite(a?.probability)&&a.probability>=0&&a.probability<=1?a.probability:null;
- const base={prediction:top?.model??'',probability,results,usedOutputs:a?.used_outputs??0};
+ const base={prediction:top?.model??'',probability,results,usedOutputs:a?.used_outputs??0,absoluteEvidence:false};
  if(!known.has(expected)) return {...base,status:'uncertain',reason:'expected_not_in_bank'};
- if(a?.decision!=='scored'||a.used_outputs!==3||a.probability_status!=='reference_calibrated'||a.evidence?.insufficient!==false||!top||!second||probability===null||second.probability===null||probability<.8||probability-second.probability<.2)
- return {...base,status:'uncertain',reason:'insufficient_or_ambiguous'};
+ if(a?.decision!=='scored'||a.used_outputs!==3||a.probability_status!=='reference_calibrated'||!top||!second||probability===null||second.probability===null)
+ return {...base,status:'uncertain',reason:'rank_unavailable'};
+ // SDK 0.4.0 always marks the closed-set ranking insufficient for identity evidence.
+ // Only its specifically calibrated-ranking disclaimer may coexist with a relative
+ // reference badge. Any other/unknown insufficient evidence remains inconclusive.
+ const calibratedDisclaimer=a.evidence?.insufficient===true&&a.evidence?.method==='reference-calibrated-ranking'&&a.probability_scope==='reference-closed-set';
+ if(a.evidence?.insufficient!==false&&!calibratedDisclaimer)return {...base,status:'uncertain',reason:'upstream_insufficient'};
+ if(probability<.8||probability-second.probability<.2)return {...base,status:'uncertain',reason:'relative_margin_low'};
  return {...base,status:top.model===expected?'match':'different',reason:top.model===expected?'reference_match':'reference_difference'};
+}
+export function scoreSessionSamples(runtime,target,challenges,replies){
+ if(!Array.isArray(challenges)||challenges.length!==3||!Array.isArray(replies)||replies.length!==3)throw Error('invalid_round');
+ const samples=challenges.map((c,i)=>{const text=replies[i];if(typeof text!=='string'||text.length>20000||!/^\s*\d[\d,\s，、;；]*$/.test(text)||(text.match(/\d+/g)??[]).some(n=>Number(n)<1||Number(n)>355)||(text.match(/\d+/g)??[]).length!==c.expected_count||runtime.sdk.parseNumbers(text).length!==c.expected_count)throw Error('invalid_sample_'+(i+1));return {text,expected_count:c.expected_count};});
+ const result=scoreRound(runtime.detector.analyze(samples,{strict:true}),target.reference,runtime.known);
+ // These are correlated responses in one existing context, not the independent
+ // reference-bank protocol; show ranking, but never reuse the green/red gate.
+ return {...result,status:'uncertain',reason:'session_context_uncontrolled',scope:'session-manual',usedOutputs:3,bankHash:runtime.bankHash,builtAt:runtime.builtAt,versions:VERSIONS};
 }
 // Different is deliberately only a single-round reference discrepancy; never "downgraded".
 export async function loadRuntime(root=runtimePath()) {
