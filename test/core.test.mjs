@@ -28,3 +28,13 @@ test('legacy worktree launch IDs resolve to canonical workspace identity only fo
  assert.equal(localWorkspaceId({workspaces:[row,{...row,id:'remote',hostId:'ssh:x'}]},legacy),null);
  assert.equal(localWorkspaceId({workspaces:[{...row,hostId:null}]},legacy),null);
 });
+
+test('catalog default is unique, clearly labeled, and explicit selection wins',async()=>{
+ const {cleanCatalog,catalogDefault,fillDefault,modelCatalog}=await import('../src/core.mjs');
+ const raw={ok:true,result:{agent:'codex',models:[{id:'gpt-6.3-astra',isDefault:true,defaultEffort:'medium'},{id:'gpt-6.2-sol',isDefault:false},{id:'--bad',isDefault:true}]}};
+ const rows=cleanCatalog(raw,'codex');assert.equal(rows.length,2);assert.equal(catalogDefault(rows).id,'gpt-6.3-astra');
+ const t=fillDefault(manualTarget('codex',{}),rows);assert.equal(t.model,'gpt-6.3-astra');assert.equal(t.effort,'medium');assert.equal(t.source,'catalog-default');assert.equal(t.reference,t.model);
+ assert.equal(fillDefault(manualTarget('codex',{codexModel:'gpt-6.2-sol'}),rows).model,'gpt-6.2-sol');
+ assert.equal(catalogDefault([...rows,{id:'other',isDefault:true}]),null);assert.deepEqual(cleanCatalog(raw,'claude'),[]);
+ const r=await modelCatalog('codex',{runner:async(exe,args,prompt)=>{assert.deepEqual(args,['agent','models','--agent','codex','--environment','local','--json']);assert.equal(prompt,'');return JSON.stringify(raw);}});assert.deepEqual(r,rows);
+});

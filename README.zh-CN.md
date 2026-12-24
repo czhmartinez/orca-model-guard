@@ -34,3 +34,6 @@ orca plugin install https://github.com/czhmartinez/orca-model-guard.git
 `npm test` 为离线模拟；安装本地运行依赖后可执行 `GUARD_TEST_RUNTIME=1 npm test` 验证固定参考库真实加载。另执行 `orca plugin validate .`、`orca plugin check .`。不会主动消耗模型额度。
 
 Model Guard 原创代码 MIT；Dubias 算法和参考数据遵循其自身许可，感谢上游项目。
+
+### 模型选择（修复空模型 ID）
+手动复测自动读取 Orca 本机 Codex/Claude Code 可用模型目录，并预填唯一默认项。请选择与当前实际会话一致的模型和推理档，再点「准备检测」→「检测」。模型目录默认项只是候选，不是当前原生 Chat 或恢复会话的实际模型；未观察到的会话模型切换仍需手动选择。没有有效模型 ID 时不创建检测历史、不调用模型。若返回样本不足，界面显示有效样本数和不含原始响应/凭据的失败类别。

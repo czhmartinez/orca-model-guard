@@ -54,3 +54,6 @@ orca plugin check .
 ```
 
 Tests use mocked model processes and actual local bank loading; no paid calls. The license for Model Guard's original code is MIT. The local fingerprint algorithms and reference data are provided by [Dubias](https://github.com/Ikaleio/dubias) under its own terms and installation uses pinned npm packages; no bank is vendored into this repository. Orca is a separate project; this plugin is not affiliated with Orca, Dubias, OpenAI or Anthropic.
+
+### Model selection and incomplete samples
+Manual rechecks read the local Orca Codex/Claude Code model catalog and prefill its uniquely advertised default. Select the actual session model and effort, then click Prepare check → Run. A catalog default is only a candidate, not proof of an active native Chat or restored session's model. Unobserved model switches still require manual selection. Missing IDs never create a check history or invoke a model. Incomplete rounds display the valid sample count and sanitized failure categories, never raw responses or credentials.

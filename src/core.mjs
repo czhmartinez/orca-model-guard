@@ -1,6 +1,7 @@
 // No provider demand, no shell, no model identity assertion.
 import {createHash,randomUUID} from 'node:crypto';
-import {readFile,mkdtemp,rm,writeFile} from 'node:fs/promises';
+import {readFile,mkdtemp,rm,writeFile,access} from 'node:fs/promises';
+import {constants} from 'node:fs';
 import {homedir,tmpdir} from 'node:os';
 import {basename,join,isAbsolute} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -16,6 +17,29 @@ export function probeEnv(source={},launch={}) {
  const env={}; for(const values of [source,launch]) for(const [k,v] of Object.entries(values??{})) if(allowedEnv.has(k)&&typeof v==='string') env[k]=v;
  // Do not inherit ORCA pane/session IDs, arbitrary hook vars, loader flags, or tool permissions.
  return env;
+}
+// A CLI catalog is an advertised default, never the actual model of an open chat.
+// No prompt or session read: only the version-matched Orca model-list command.
+export async function executablePath(name,explicit=''){
+ if(explicit)return explicit;
+ if(!['orca','codex','claude'].includes(name))throw Error('unsupported_executable');
+ for(const p of [join(homedir(),'.local','bin',name),join('/opt/homebrew/bin',name),join('/usr/local/bin',name)]){
+  try{await access(p,constants.X_OK);return p;}catch{}
+ }
+ return name;
+}
+export function cleanCatalog(raw,kind){
+ if(raw?.ok!==true||raw.result?.agent!==kind||!Array.isArray(raw.result.models))return [];
+ return raw.result.models.slice(0,100).flatMap(m=>{const id=safeId(m.id);if(!id)return [];return [{id,label:id,isDefault:m.isDefault===true,effort:safeEffort(m.defaultEffort),efforts:Array.isArray(m.efforts)?m.efforts.map(x=>safeEffort(x.value)).filter(Boolean):[]}];});
+}
+export async function modelCatalog(kind,{runner=runChild,signal=AbortSignal.timeout(12000)}={}){
+ if(!['codex','claude'].includes(kind))return [];
+ try{const executable=await executablePath('orca');const result=await runner(executable,['agent','models','--agent',kind,'--environment','local','--json'],'',homedir(),probeEnv(process.env),signal);return cleanCatalog(JSON.parse(result),kind);}catch{return [];}
+}
+export function catalogDefault(rows){const defaults=rows.filter(x=>x.isDefault);return defaults.length===1?defaults[0]:null;}
+export function fillDefault(t,rows,source='catalog-default'){
+ if(t.model)return t;const d=catalogDefault(rows);if(!d)return t;
+ return {...t,model:d.id,reference:t.reference||d.id,effort:t.effort||d.effort,source};
 }
 export function parseLaunch(event,settings={}) {
  const agent=String(event?.agent??'').toLowerCase();
@@ -118,7 +142,7 @@ export async function runChild(executable,args,prompt,dir,env,signal){
  return new Promise((resolve,reject)=>{
   if(signal.aborted){reject(Error('cancelled'));return;}
   // Absolute explicit executables or literal names; no shell interpolation.
-  if(executable.includes('\0')||(!isAbsolute(executable)&&!['codex','claude'].includes(executable))){reject(Error('invalid_executable'));return;}
+  if(executable.includes('\0')||(!isAbsolute(executable)&&!['orca','codex','claude'].includes(executable))){reject(Error('invalid_executable'));return;}
   const child=spawn(executable,args,{cwd:dir,env,stdio:['pipe','pipe','pipe'],shell:false,detached:process.platform!=='win32'});
   let out='',size=0,done=false,killTimer;
   const stop=()=>{if(killTimer)return;try{if(process.platform==='win32')child.kill();else process.kill(-child.pid,'SIGTERM');}catch{} killTimer=setTimeout(()=>{try{if(process.platform==='win32')child.kill('SIGKILL');else process.kill(-child.pid,'SIGKILL');}catch{}},1500);killTimer.unref?.();};
@@ -132,7 +156,7 @@ export async function runChild(executable,args,prompt,dir,env,signal){
 export async function runFingerprint(target,{settings,env={},signal,progress=()=>{},runtimeLoader=loadRuntime,runner=runChild}){
  const runtime=await runtimeLoader();
  const challenges=runtime.sdk.generateChallenges(3);
- const executable=settings[target.kind+'Path']||target.kind;
+ const executable=await executablePath(target.kind,settings[target.kind+'Path']);
  const output=await Promise.all(challenges.map(async(c)=>{
   const dir=await mkdtemp(join(tmpdir(),'orca-model-guard-'));
   try{
@@ -140,11 +164,12 @@ export async function runFingerprint(target,{settings,env={},signal,progress=()=
    const text=extractResponse(target.kind,await runner(executable,buildArgs(target,dir),c.prompt,dir,probeEnv(process.env,env),signal));
    // Strict exact length: no truncation, no reconstruction.
    if(runtime.sdk.parseNumbers(text).length!==c.expected_count)throw Error('invalid_count');
-   return {text,expected_count:c.expected_count};
-  }catch{return null;}finally{await rm(dir,{recursive:true,force:true});progress();}
+   return {sample:{text,expected_count:c.expected_count}};
+  }catch(e){const code=['invalid_count','incomplete_reply','tool_or_unknown_item','provider_error','provider_failed','spawn_failed','invalid_executable','cancelled','model_missing'].includes(e?.message)?e.message:'sample_error';return {failure:code};}finally{await rm(dir,{recursive:true,force:true});progress();}
  }));
  if(signal.aborted)throw Error('cancelled');
- const valid=output.filter(Boolean),a=valid.length===3?runtime.detector.analyze(valid,{strict:true}):null;
- const result=scoreRound(a,target.reference,runtime.known);
- return {...result,usedOutputs:valid.length,bankHash:runtime.bankHash,builtAt:runtime.builtAt,versions:VERSIONS};
+ const valid=output.flatMap(x=>x.sample?[x.sample]:[]),a=valid.length===3?runtime.detector.analyze(valid,{strict:true}):null;
+ const failureCounts={};for(const x of output){if(x.failure)failureCounts[x.failure]=(failureCounts[x.failure]||0)+1;}
+ const result=valid.length<3?{status:'uncertain',reason:'incomplete_samples',prediction:'',probability:null,results:[]}:scoreRound(a,target.reference,runtime.known);
+ return {...result,usedOutputs:valid.length,failureCounts,bankHash:runtime.bankHash,builtAt:runtime.builtAt,versions:VERSIONS};
 }
