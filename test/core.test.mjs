@@ -46,10 +46,12 @@ test('real SDK closed-set disclaimer does not prevent an advisory relative badge
  assert.equal(scoreRound({...a,evidence:{insufficient:true,method:'unknown'}},'gpt-a',known).status,'uncertain');
  assert.equal(scoreRound({...a,probability_scope:null},'gpt-a',known).status,'uncertain');
 });
-test('session pasted replies scored locally but correlated context stays advisory',async()=>{
+test('session pasted replies scored locally; green only means advisory similarity',async()=>{
  const {scoreSessionSamples}=await import('../src/core.mjs');
  const fake={sdk:{parseNumbers:s=>s.match(/\d+/g)||[]},detector:{analyze:()=>analysis()},known,bankHash:'x',builtAt:'now'};
  const c=[1,2,3].map(()=>({expected_count:3}));const t={reference:'gpt-a'};
- const r=scoreSessionSamples(fake,t,c,['1,2,3','3 2 1','5, 2, 7']);assert.equal(r.prediction,'gpt-a');assert.equal(r.status,'uncertain');assert.equal(r.scope,'session-manual');
+ const r=scoreSessionSamples(fake,t,c,['1,2,3','3 2 1','5, 2, 7']);assert.equal(r.prediction,'gpt-a');assert.equal(r.status,'match');assert.equal(r.reason,'session_reference_match');assert.equal(r.absoluteEvidence,false);assert.equal(r.scope,'session-manual');
  assert.throws(()=>scoreSessionSamples(fake,t,c,['1,2,3','only 3 2 1','5,2,7']),/invalid_sample_2/);
 });
+
+test('green strictly above 75 percent and only expected model; red gate unchanged',()=>{assert.equal(scoreRound(analysis('gpt-a',.75),'gpt-a',known).status,'uncertain');assert.equal(scoreRound(analysis('gpt-a',.7501),'gpt-a',known).status,'match');assert.equal(scoreRound(analysis('gpt-b',.76),'gpt-a',known).status,'uncertain');assert.equal(scoreRound(analysis('gpt-b',.8),'gpt-a',known).status,'different');});

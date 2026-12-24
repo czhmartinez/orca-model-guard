@@ -10,8 +10,9 @@ const tone=(s:string)=>s==='match'?'success':s==='different'?'danger':s==='runni
 const label=(status:string)=>({pending:tr('待检测','Ready'),running:tr('检测中','Checking'),match:tr('参考匹配','Reference match'),different:tr('参考不符','Reference differs'),uncertain:tr('仅供参考','Inconclusive'),skipped:tr('已跳过','Skipped'),error:tr('检测未完成','Incomplete')}[status]??tr('未检测','Untested'));
 const scope=(s:string)=>s==='session-manual'?tr('会话内样本 · 用户提交','In-session · user supplied'):tr('独立探针 · 新会话','Independent · fresh calls');
 const explanation=(c:any)=>{switch(c?.reason){
+ case 'session_reference_match':return tr('预期模型排名第一且相对概率超过75%。同会话样本受上下文影响，未经该条件校准；不证明身份。','Expected model ranks first above 75%. Same-context samples are not calibrated for this setting; no identity proof.');
  case 'session_context_uncontrolled':return tr('真实会话中的连续样本受上下文影响，参考库并未针对这种条件校准。','Replies in one context are correlated; the bank is not calibrated for this setting.');
- case 'reference_match':return tr('与参考库候选高度相似。不能证明模型身份，也不能外推到当前工作会话。','Strong reference similarity, not proof of identity or of your working session.');
+ case 'reference_match':return tr('预期模型排名第一且相对概率超过75%。不能证明模型身份，也不能外推到当前工作会话。','Strong reference similarity, not proof of identity or of your working session.');
  case 'reference_difference':return tr('最相似候选与预期不同。不能据此确定模型替换或能力下降。','The top reference differs; this does not prove substitution or quality loss.');
  case 'insufficient_or_ambiguous':return tr('旧版判定规则留下的结果，使用新版重新检测即可区分相似度与身份不确定性。','Legacy result; recheck to separate similarity from identity uncertainty.');
  case 'model_missing':return tr('未选择模型，未发送请求。','No model selected; no request sent.');

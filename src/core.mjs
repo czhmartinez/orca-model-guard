@@ -97,7 +97,8 @@ export function scoreRound(a,expected,known) {
  // reference badge. Any other/unknown insufficient evidence remains inconclusive.
  const calibratedDisclaimer=a.evidence?.insufficient===true&&a.evidence?.method==='reference-calibrated-ranking'&&a.probability_scope==='reference-closed-set';
  if(a.evidence?.insufficient!==false&&!calibratedDisclaimer)return {...base,status:'uncertain',reason:'upstream_insufficient'};
- if(probability<.8||probability-second.probability<.2)return {...base,status:'uncertain',reason:'relative_margin_low'};
+ const thresholdMet=top.model===expected?probability>.75:probability>=.8;
+ if(!thresholdMet||probability-second.probability<.2)return {...base,status:'uncertain',reason:'relative_margin_low'};
  return {...base,status:top.model===expected?'match':'different',reason:top.model===expected?'reference_match':'reference_difference'};
 }
 export function scoreSessionSamples(runtime,target,challenges,replies){
@@ -105,8 +106,9 @@ export function scoreSessionSamples(runtime,target,challenges,replies){
  const samples=challenges.map((c,i)=>{const text=replies[i];if(typeof text!=='string'||text.length>20000||!/^\s*\d[\d,\s，、;；]*$/.test(text)||(text.match(/\d+/g)??[]).some(n=>Number(n)<1||Number(n)>355)||(text.match(/\d+/g)??[]).length!==c.expected_count||runtime.sdk.parseNumbers(text).length!==c.expected_count)throw Error('invalid_sample_'+(i+1));return {text,expected_count:c.expected_count};});
  const result=scoreRound(runtime.detector.analyze(samples,{strict:true}),target.reference,runtime.known);
  // These are correlated responses in one existing context, not the independent
- // reference-bank protocol; show ranking, but never reuse the green/red gate.
- return {...result,status:'uncertain',reason:'session_context_uncontrolled',scope:'session-manual',usedOutputs:3,bankHash:runtime.bankHash,builtAt:runtime.builtAt,versions:VERSIONS};
+ // reference-bank protocol. Green here is only a relative match, never a calibrated
+ // confidence in the current session; do not assign red based on correlated probes.
+ return {...result,status:result.status==='match'?'match':'uncertain',reason:result.status==='match'?'session_reference_match':'session_context_uncontrolled',scope:'session-manual',usedOutputs:3,bankHash:runtime.bankHash,builtAt:runtime.builtAt,versions:VERSIONS};
 }
 // Different is deliberately only a single-round reference discrepancy; never "downgraded".
 export async function loadRuntime(root=runtimePath()) {
