@@ -101,9 +101,14 @@ export function scoreRound(a,expected,known) {
  if(!thresholdMet||probability-second.probability<.2)return {...base,status:'uncertain',reason:'relative_margin_low'};
  return {...base,status:top.model===expected?'match':'different',reason:top.model===expected?'reference_match':'reference_difference'};
 }
+export function validSessionSample(runtime,c,text){
+ if(typeof text!=='string'||text.length>20000||!/^\s*\d[\d,\s，、;；]*$/.test(text))return false;
+ const raw=text.match(/\d+/g)??[];
+ return raw.length===c.expected_count&&raw.every(n=>Number(n)>=1&&Number(n)<=355)&&runtime.sdk.parseNumbers(text).length===c.expected_count;
+}
 export function scoreSessionSamples(runtime,target,challenges,replies){
  if(!Array.isArray(challenges)||challenges.length!==3||!Array.isArray(replies)||replies.length!==3)throw Error('invalid_round');
- const samples=challenges.map((c,i)=>{const text=replies[i];if(typeof text!=='string'||text.length>20000||!/^\s*\d[\d,\s，、;；]*$/.test(text)||(text.match(/\d+/g)??[]).some(n=>Number(n)<1||Number(n)>355)||(text.match(/\d+/g)??[]).length!==c.expected_count||runtime.sdk.parseNumbers(text).length!==c.expected_count)throw Error('invalid_sample_'+(i+1));return {text,expected_count:c.expected_count};});
+ const samples=challenges.map((c,i)=>{const text=replies[i];if(!validSessionSample(runtime,c,text))throw Error('invalid_sample_'+(i+1));return {text,expected_count:c.expected_count};});
  const result=scoreRound(runtime.detector.analyze(samples,{strict:true}),target.reference,runtime.known);
  // These are correlated responses in one existing context, not the independent
  // reference-bank protocol. Green here is only a relative match, never a calibrated
