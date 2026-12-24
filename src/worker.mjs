@@ -1,4 +1,4 @@
-import {manualTarget,parseLaunch,isLocalWorkspace,probeEnv,runFingerprint} from './core.mjs';
+import {manualTarget,parseLaunch,localWorkspaceId,probeEnv,runFingerprint} from './core.mjs';
 let shutdown=()=>{};
 const LABELS={pending:'待检测',running:'检测中',match:'参考匹配',different:'参考不符',uncertain:'不确定',skipped:'已跳过',error:'检测未完成',untested:'未检测'};
 const TONES={pending:'warning',running:'accent',match:'success',different:'danger',uncertain:'warning',skipped:'neutral',error:'warning',untested:'neutral'};
@@ -42,7 +42,7 @@ export default function activate(orca){
  function skip(id){const p=id?pending.get(id):focused();if(!p)return {ok:false};pending.delete(p.target.id);persist({...publicTarget(p.target),status:'skipped',finishedAt:new Date().toISOString()});void refresh();return {ok:true};}
  orca.hooks.on('agent.launch.before',(event,next)=>{
   // Always return immediately; no model call, prompt change or launch modification.
-  void (async()=>{try{const s=await orca.settings.get();if(!s.promptOnLaunch||!event.workspaceId)return;const t=parseLaunch(event,s);if(!t)return;const rows=await orca.host.call('workspace.list',{});if(!isLocalWorkspace(rows,event.workspaceId))return;enqueue(t,probeEnv({},event.env));}catch{}})();
+  void (async()=>{try{const s=await orca.settings.get();if(s.promptOnLaunch===false||!event.workspaceId){orca.log('Model Guard: launch prompt disabled or workspace unknown');return;}const t=parseLaunch(event,s);if(!t){orca.log('Model Guard: unsupported launch shape');return;}const rows=await orca.host.call('workspace.list',{});const canonicalId=localWorkspaceId(rows,event.workspaceId);if(!canonicalId){orca.log('Model Guard: not a verified local workspace');return;}t.workspaceId=canonicalId;enqueue(t,probeEnv({},event.env));}catch(e){orca.log('Model Guard: launch check unavailable ('+String(e?.code??'unknown').replace(/[^a-zA-Z0-9_]/g,'')+')');}})();
   return next(event);
  });
  orca.events.on('workspace.changed', (event)=>{workspace=event.context?.workspaceId??null;void refresh();});
@@ -50,6 +50,7 @@ export default function activate(orca){
  orca.commands.register('guard.skip',()=>skip());
  orca.commands.register('guard.show',()=>{const c=focusResult();return c?{...c,note:'Closed-set reference only, not identity or intelligence proof.'}:'No check yet. Open Model Guard panel.';});
  orca.panels.handle('guard.get',()=>view());
+
  orca.panels.handle('guard.run',x=>run(typeof x?.id==='string'?x.id:undefined));
  orca.panels.handle('guard.skip',x=>skip(typeof x?.id==='string'?x.id:undefined));
  orca.panels.handle('guard.manual',async x=>{const s=await orca.settings.get();const kind=x?.kind;const overrides={...s};if(['codex','claude'].includes(kind)){if(typeof x?.model==='string'&&x.model.trim())overrides[kind+'Model']=x.model.trim();if(typeof x?.reference==='string'&&x.reference.trim())overrides[kind+'Reference']=x.reference.trim();if(typeof x?.effort==='string'&&x.effort.trim())overrides[kind+'Effort']=x.effort.trim();}const t=manualTarget(kind,overrides);if(!t)return {ok:false};t.workspaceId=workspace;enqueue(t,{});return {ok:true};});

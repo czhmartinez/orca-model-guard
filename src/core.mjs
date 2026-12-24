@@ -46,7 +46,21 @@ export function manualTarget(kind,settings) {
  const model=safeId(settings[kind+'Model']);
  return {id:randomUUID(),kind,model,effort:safeEffort(settings[kind+'Effort']),reference:safeId(settings[kind+'Reference'])||model,source:'manual',workspaceId:null,terminalId:null,createdAt:new Date().toISOString()};
 }
-export function isLocalWorkspace(rows,id){const row=rows?.workspaces?.find(x=>x.id===id);return !!row&&row.hostId==='local'&&!/^(?:\\\\wsl[.$]|\/\/wsl[.$])/i.test(row.path??'')&&process.platform!=='win32';}
+// Orca's launch event may carry a legacy repoId::absolutePath, while
+// workspace.list/readContext use identity IDs. Resolve exact matching local
+// rows only; never assume a host based on a path or allow ambiguous rows.
+export function localWorkspaceId(rows,id){
+ if(typeof id!=='string'||process.platform==='win32')return null;
+ const all=rows?.workspaces??[];
+ let matches=all.filter(w=>w.id===id);
+ if(!matches.length){const marker=id.indexOf('::');if(marker>0&&/^[0-9a-f-]{36}$/i.test(id.slice(0,marker))){const path=id.slice(marker+2);if(path.startsWith('/'))matches=all.filter(w=>w.path===path);}}
+ if(matches.length!==1)return null;
+ const row=matches[0];
+ if(row.hostId!=='local'||/^(?:[/\\]{2}wsl[.$])/i.test(row.path??''))return null;
+ return row.id;
+}
+export function isLocalWorkspace(rows,id){return localWorkspaceId(rows,id)!==null;}
+
 export function scoreRound(a,expected,known) {
  const results=Array.isArray(a?.results)?a.results.slice(0,5).filter(x=>safeId(x.model)).map(x=>({model:x.model,score:Number.isFinite(x.score)?x.score:null,probability:Number.isFinite(x.probability)&&x.probability>=0&&x.probability<=1?x.probability:null})): [];
  const top=results[0], second=results[1], probability=Number.isFinite(a?.probability)&&a.probability>=0&&a.probability<=1?a.probability:null;

@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import {parseLaunch,probeEnv,isLocalWorkspace,manualTarget,scoreRound,buildArgs,extractResponse,runFingerprint,loadRuntime} from '../src/core.mjs';
+import {parseLaunch,probeEnv,isLocalWorkspace,localWorkspaceId,manualTarget,scoreRound,buildArgs,extractResponse,runFingerprint,loadRuntime} from '../src/core.mjs';
 const event=(command,agent='codex')=>({agent,command,workspaceId:'w',terminalId:'t',env:{}});
 test('launch explicit model and effort, no command retention',()=>{const t=parseLaunch(event('codex --model gpt-6.2-sol --effort high'));assert.equal(t.model,'gpt-6.2-sol');assert.equal(t.effort,'high');assert.equal(t.source,'launch');assert(!('command'in t));});
 test('configured fallback is labeled unknown launch selection',()=>{const t=parseLaunch(event('claude','claude'),{claudeModel:'claude-sonnet-5.5'});assert.equal(t.source,'configured');assert.equal(t.model,'claude-sonnet-5.5');});
@@ -18,3 +18,13 @@ test('CLI result rejects failure, tools, multiple turns',()=>{assert.equal(extra
 test('three independent mock requests, no project context and local scoring',async()=>{let calls=0,progress=0;const dirs=new Set();const fake=async()=>({sdk:{generateChallenges:()=>[1,2,3].map(i=>({prompt:'number-only probe '+i,expected_count:3})),parseNumbers:s=>s.split(',')},detector:{analyze:()=>analysis()},known,bankHash:'fake',builtAt:'2026-12-24'});const r=await runFingerprint({kind:'codex',model:'gpt-a',reference:'gpt-a'},{settings:{},signal:new AbortController().signal,runtimeLoader:fake,progress:()=>progress++,runner:async(exe,args,prompt,cwd,env)=>{calls++;dirs.add(cwd);assert(prompt.startsWith('number-only probe'));assert(!env.ORCA_PANE_KEY);return codexOutput('1,2,3');}});assert.equal(r.status,'match');assert.equal(calls,3);assert.equal(progress,3);assert.equal(dirs.size,3);});
 test('partial round never ranked',async()=>{const fake=async()=>({sdk:{generateChallenges:()=>[1,2,3].map(i=>({prompt:String(i),expected_count:3})),parseNumbers:s=>s.split(',')},detector:{analyze:()=>{throw Error('must not score partial')}},known,bankHash:'fake',builtAt:'now'});const r=await runFingerprint({kind:'codex',model:'gpt-a',reference:'gpt-a'},{settings:{},signal:new AbortController().signal,runtimeLoader:fake,runner:async(e,a,p)=>codexOutput(p==='2'?'1,2':'1,2,3')});assert.equal(r.status,'uncertain');assert.equal(r.usedOutputs,2);});
 test('pinned Dubias bank loads offline (if installed)',async(t)=>{if(process.env.GUARD_TEST_RUNTIME!=='1')return t.skip('set GUARD_TEST_RUNTIME=1 after npm run setup');const d=await loadRuntime();assert(d.known.size>50);assert.equal(d.sdk.generateChallenges(3).length,3);assert.match(d.bankHash,/^[a-f0-9]{64}$/);});
+
+test('legacy worktree launch IDs resolve to canonical workspace identity only for unique local rows',()=>{
+ const path='/tmp/actual';const legacy='00000000-0000-0000-0000-000000000000::'+path;
+ const row={id:'identity:wt:local:instance',hostId:'local',path};
+ const expected=process.platform==='win32'?null:row.id;
+ assert.equal(localWorkspaceId({workspaces:[row]},legacy),expected);
+ assert.equal(localWorkspaceId({workspaces:[row]},row.id),expected);
+ assert.equal(localWorkspaceId({workspaces:[row,{...row,id:'remote',hostId:'ssh:x'}]},legacy),null);
+ assert.equal(localWorkspaceId({workspaces:[{...row,hostId:null}]},legacy),null);
+});
